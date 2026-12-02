@@ -4,6 +4,8 @@ A desktop early-warning board for wherever you live in the UK or the US. It pull
 
 **Download:** see [Releases](../../releases/latest). Install notes are in [INSTALL.txt](INSTALL.txt).
 
+**Or use it in a browser, nothing to install:** [carnizgaming.github.io/early-warning](https://carnizgaming.github.io/early-warning/). The web version runs the same code in your browser and keeps your postcode and settings there. It refreshes only while the page is open, and it can't run the local news searches (news sites don't let web pages read them), so those become links. A few feeds that web pages aren't allowed to read are copied every 15 minutes by a GitHub job ([web/mirror.js](web/mirror.js)); only fixed public feeds are copied, never anything about a visitor.
+
 ## What it watches (UK)
 - **Official:** GOV.UK Emergency Alerts, UK terrorism threat level
 - **Weather & air:** Met Office warnings for your region, 48-hour wind gust forecast, air quality

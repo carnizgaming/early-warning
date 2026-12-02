@@ -1,0 +1,59 @@
+# Publishes the web version on GitHub Pages and refreshes its copies of the feeds web pages can't read directly.
+#
+#   Runs every 15 minutes, on every push to main, and by hand (Actions tab > Web version > Run workflow).
+#   web/build.js builds the pages from src/ui; web/mirror.js copies the blocked public feeds into mirror/.
+#   Nothing about any visitor is involved: their location and settings stay in their own browser.
+#
+# GitHub turns scheduled workflows off after 60 days without a commit to the repo. If the web version's feeds stop
+# updating, re-enable this workflow in the Actions tab (or push any commit).
+
+name: Web version
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Install the collector's one dependency (not Electron)
+        run: npm ci --omit=dev
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - name: Build the pages
+        run: node web/build.js _site
+      - name: Copy the blocked feeds
+        run: node web/mirror.js _site "${{ steps.pages.outputs.base_url }}"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -2,3 +2,4 @@ node_modules/
 dist/
 test-data/
 test-settings.json
+_site/
