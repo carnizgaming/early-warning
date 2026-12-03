@@ -48,11 +48,24 @@ async function fetchOnce(url, tries = 2) {
     await new Promise(r => setTimeout(r, 3000)); return fetchOnce(url, tries - 1);   // one quick retry: most of these are momentary
   }
 }
+// downloads still waiting for an answer, so a refresh that never finishes can say what it was stuck on (see pending())
+const inFlight = new Set();
+// a hard limit on top of the fetch timeout: on 2 Dec 2026 a refresh never finished and the app stopped updating for
+// 22 hours, so nothing here is trusted to give up on its own
+const GIVE_UP_MS = 90000;
 async function getText(url) {
-  const res = await fetchOnce(expandUrl(url));
-  if (!res.ok) { const e = new Error(`The server returned an error: (${res.status}) ${res.statusText}`); e.status = res.status; throw e; }
-  return await res.text();
+  const job = { url: expandUrl(url), at: Date.now() }; inFlight.add(job);
+  let timer;
+  const giveUp = new Promise((_, reject) => { timer = setTimeout(() => { const e = new Error(`No answer after ${GIVE_UP_MS / 1000} seconds`); e.network = true; reject(e); }, GIVE_UP_MS); });
+  const get = (async () => {
+    const res = await fetchOnce(job.url);
+    if (!res.ok) { const e = new Error(`The server returned an error: (${res.status}) ${res.statusText}`); e.status = res.status; throw e; }
+    return await res.text();
+  })();
+  try { return await Promise.race([get, giveUp]); }
+  finally { clearTimeout(timer); inFlight.delete(job); get.catch(() => {}); }
 }
+const pending = () => [...inFlight].map(j => `${j.url.replace(/^https?:\/\//, '').slice(0, 80)} (${Math.round((Date.now() - j.at) / 1000)}s)`);
 async function getJson(url) { return JSON.parse(await getText(url)); }
 
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', removeNSPrefix: true, textNodeName: '#text', processEntities: true, htmlEntities: true });
@@ -885,4 +898,4 @@ async function collect(settings, feeds, dataDir, log = () => {}) {
   };
 }
 
-module.exports = { collect, expandUrl };
+module.exports = { collect, expandUrl, pending };

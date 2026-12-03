@@ -5,7 +5,7 @@ const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain, shel
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { collect } = require('./collector');
+const { collect, pending } = require('./collector');
 const { buildFeeds, MET_REGIONS } = require('./feeds');
 const { locate } = require('./locate');
 const { trayIcon, appIcon } = require('./icons');
@@ -20,7 +20,11 @@ const settingsFile = path.join(userDir, 'settings.json');
 const logFile = path.join(dataDir, 'collector.log');
 fs.mkdirSync(dataDir, { recursive: true });
 
-let settings = null, lastData = null, running = false, timer = null;
+let settings = null, lastData = null, timer = null;
+// when the refresh in progress started (0: none), and which refresh is current. A refresh normally takes under a minute;
+// one still going after STUCK_MS is abandoned so a single hang can't stop the app updating (it did for 22 hours on 2 Dec 2026)
+let running = 0, runId = 0;
+const STUCK_MS = 4 * 60000;
 let dashWin = null, setWin = null, tray = null, quitting = false;
 
 function log(m) {
@@ -33,10 +37,13 @@ function loadLast() { try { return JSON.parse(fs.readFileSync(path.join(dataDir,
 
 // ---------------- collection ----------------
 async function runCollect(reason = 'timer') {
-  if (running || !settings) return;
-  running = true;
+  if (!settings) return;
+  if (running && Date.now() - running < STUCK_MS) return;
+  if (running) log(`STUCK the refresh started ${Math.round((Date.now() - running) / 60000)} min ago never finished; starting again. Still waiting on: ${pending().join(', ') || 'no downloads (stuck elsewhere)'}`);
+  const id = ++runId; running = Date.now();
   try {
     const { data, fresh } = await collect(settings, buildFeeds(settings), dataDir, log);
+    if (id !== runId) return;   // a newer refresh took over from this stuck one
     lastData = data;
     fs.writeFileSync(path.join(dataDir, 'data.json'), JSON.stringify(data));
     if (dashWin && !dashWin.isDestroyed()) dashWin.webContents.send('ew:data', data);
@@ -47,7 +54,7 @@ async function runCollect(reason = 'timer') {
     const live = data.sources.filter(s => s.ok !== null), ok = live.filter(s => s.ok).length;
     if (live.length && ok < live.length / 2 && reason !== 'retry') { log(`only ${ok}/${live.length} feeds answered; trying again in a minute`); setTimeout(() => runCollect('retry'), 60000); }
   } catch (e) { log('ERROR ' + (e.stack || e.message)); }
-  finally { running = false; }
+  finally { if (id === runId) running = 0; }
 }
 function schedule() {
   clearInterval(timer);

@@ -4,7 +4,7 @@
 // - feeds that don't are read from mirror/, a copy GitHub refreshes every 15 minutes (web/mirror.js).
 //   Only fixed public feeds are copied, never anything built from a visitor's location.
 'use strict';
-const { collect } = require('../src/collector');
+const { collect, pending } = require('../src/collector');
 const { buildFeeds, MET_REGIONS } = require('../src/feeds');
 const { locate } = require('../src/locate');
 const fs = require('fs');   // web/shims/fs.js
@@ -48,23 +48,27 @@ function webFeeds(s) {
 }
 
 // ---------------- collecting ----------------
-let settings = loadSettings(), lastData = readJson(LAST, null), running = false;
+let settings = loadSettings(), lastData = readJson(LAST, null);
+let running = 0, runId = 0;   // as in src/main.js: a refresh still going after STUCK_MS is abandoned
+const STUCK_MS = 4 * 60000;
 const listeners = [];
 const tell = d => { for (const cb of listeners) try { cb(d); } catch {} };
 // several open tabs share one storage: only one collects at a time, the others pick its result up
 const LOCK = 'ew-collecting';
 const lockedByOther = () => { try { return Date.now() - (+localStorage.getItem(LOCK) || 0) < 120000; } catch { return false; } };
 async function runCollect(reason = 'timer') {
-  if (running || !settings || (reason !== 'manual' && lockedByOther())) return lastData;
-  running = true; try { localStorage.setItem(LOCK, String(Date.now())); } catch {}
+  if (!settings || (running && Date.now() - running < STUCK_MS) || (reason !== 'manual' && lockedByOther())) return lastData;
+  if (running) log(`STUCK the refresh started ${Math.round((Date.now() - running) / 60000)} min ago never finished; starting again. Still waiting on: ${pending().join(', ') || 'nothing'}`);
+  const id = ++runId; running = Date.now(); try { localStorage.setItem(LOCK, String(Date.now())); } catch {}
   try {
     const { data, fresh } = await collect(settings, webFeeds(settings), DATA, log);
+    if (id !== runId) return lastData;   // a newer refresh took over from this stuck one
     lastData = data; fs.writeFileSync(LAST, JSON.stringify(data)); tell(data);
     if (settings.notifications !== false) notify(fresh);
     const live = data.sources.filter(s => s.ok !== null), ok = live.filter(s => s.ok).length;
     if (live.length && ok < live.length / 2 && reason !== 'retry') { log(`only ${ok}/${live.length} feeds answered; trying again in a minute`); setTimeout(() => runCollect('retry'), 60000); }
   } catch (e) { log('ERROR ' + (e.stack || e.message)); }
-  finally { running = false; try { localStorage.removeItem(LOCK); } catch {} }
+  finally { if (id === runId) { running = 0; try { localStorage.removeItem(LOCK); } catch {} } }
   return lastData;
 }
 function notify(fresh) {
